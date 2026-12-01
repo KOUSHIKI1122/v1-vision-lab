@@ -5,9 +5,7 @@ Primary visual cortex doesn't see "a circle", it sees little oriented edges. Thi
 ![v1 vision lab](v1_vision_lab.png)
 
 ## Run it
-
-    pip install numpy scipy matplotlib pillow
-    python v1.py
+[**Try it live →**](https://koushiki1122.github.io/v1-vision-lab/)
 
 ## Play with it
 
