@@ -1,0 +1,228 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>V1 Vision Lab</title>
+<style>
+:root{--bg:#0d1117;--panel:#161b22;--ink:#e6edf3;--mute:#8b949e;--line:#30363d;--pink:#ff7eb6;--lav:#b794f6;--mint:#7ee8c7;--peach:#ffb86b;--sky:#79c0ff}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+main{max-width:980px;margin:0 auto;padding:32px 16px 60px}
+h1{margin:0 0 6px;font-size:clamp(1.8rem,5vw,2.6rem);letter-spacing:-.02em;color:var(--pink)}
+h2{font-size:1.1rem;margin:30px 0 8px}
+.lead{color:var(--mute);max-width:64ch;margin:0 0 22px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:14px;min-width:0}
+.card h3{margin:0;font-size:1rem}
+.card .tag{color:var(--mute);font-size:.85rem;font-style:italic;margin:2px 0 8px}
+.grid{display:grid;gap:14px;grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr))}
+.grid3{display:grid;gap:14px;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr))}
+.v1grid{display:grid;gap:14px;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr))}
+.bank{display:grid;grid-template-columns:repeat(4,1fr);gap:6px}
+.bank div{font-size:.72rem;color:var(--mute);text-align:center}
+.bank canvas{image-rendering:pixelated}
+.legend-labels{display:flex;justify-content:space-between;color:var(--mute);font-size:.78rem}
+canvas{width:100%;height:auto;display:block;border-radius:6px}
+.controls{display:flex;flex-wrap:wrap;gap:12px 20px;align-items:center;margin:16px 0}
+button{font:inherit;font-weight:600;cursor:pointer;border-radius:8px;padding:9px 16px;border:1px solid var(--line);background:transparent;color:var(--ink)}
+button:hover{border-color:var(--pink)}
+button.primary{background:var(--pink);border-color:var(--pink);color:#1a0b13}
+button:disabled{opacity:.6;cursor:default}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--pink);outline-offset:2px}
+label{display:flex;align-items:center;gap:10px;color:var(--mute);font-size:.92rem}
+label output{color:var(--ink);min-width:3.4em;font-variant-numeric:tabular-nums}
+input[type=range]{accent-color:var(--pink);width:150px}
+select{font:inherit;background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:7px 10px}
+ul{color:var(--mute);padding-left:1.2em}
+li{margin:4px 0}
+.note{color:var(--mute);max-width:68ch}
+.mono,code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+.eq{color:var(--lav);font-family:ui-monospace,SFMono-Regular,Menlo,monospace;white-space:pre-wrap;font-size:.92rem;margin:8px 0 0}
+table{border-collapse:collapse;width:100%;max-width:560px}
+th,td{text-align:left;padding:6px 10px;border-bottom:1px solid var(--line);color:var(--mute)}
+th{color:var(--ink)}
+</style>
+</head>
+<body>
+<main>
+<h1>V1 Vision Lab</h1>
+<p class="lead">Primary visual cortex doesn't see "a circle", it sees little oriented edges. This lab runs a bank of eight Gabor filters (a classic model of V1 simple and complex cells) across a doodle and paints each pixel with the orientation that wins. Draw your own doodle on the left.</p>
+
+<div class="v1grid">
+  <div class="card">
+    <h3>what the eye sends in</h3>
+    <p class="tag">draw here with your mouse or finger</p>
+    <canvas id="inp" width="192" height="192" style="touch-action:none;cursor:crosshair;background:#000"></canvas>
+  </div>
+  <div class="card">
+    <h3>a bank of 8 orientation-tuned "neurons"</h3>
+    <p class="tag">each one prefers edges at one angle</p>
+    <div class="bank" id="bank"></div>
+  </div>
+  <div class="card">
+    <h3>which orientation wins, per pixel</h3>
+    <p class="tag">colour = winning angle, brightness = strength</p>
+    <canvas id="out" width="192" height="192" style="background:#000"></canvas>
+    <canvas id="legend" width="256" height="14" style="margin-top:10px"></canvas>
+    <div class="legend-labels"><span>0°</span><span>90°</span><span>180°</span></div>
+  </div>
+</div>
+
+<div class="controls">
+  <button class="primary" id="clear">Clear</button>
+  <button id="reset">Reset doodle</button>
+  <label for="brush">Brush <input type="range" id="brush" min="2" max="14" value="4"><output id="brushOut">4</output></label>
+</div>
+
+<h2>Neuroscience notes</h2>
+<p class="note">Hubel and Wiesel found that cat V1 neurons respond to bars at particular angles. Neighbouring neurons prefer similar angles, which is why real cortex shows colourful "pinwheel" maps. Combining two filters 90 degrees out of phase makes the response independent of exact edge position, like a complex cell.</p>
+
+<script>
+const $ = id => document.getElementById(id);
+const S = 192, NO = 8, SZ = 25, R = 12;
+const THETA = Array.from({ length: NO }, (_, i) => i * Math.PI / NO);
+
+function gabor(theta, psi, lam = 9, sigma = 4.5, gamma = 0.6) {
+  const out = new Float32Array(SZ * SZ);
+  let sum = 0;
+  for (let y = -R; y <= R; y++) for (let x = -R; x <= R; x++) {
+    const xr = x * Math.cos(theta) + y * Math.sin(theta);
+    const yr = -x * Math.sin(theta) + y * Math.cos(theta);
+    const v = Math.exp(-(xr * xr + (gamma * yr) ** 2) / (2 * sigma * sigma)) * Math.cos(2 * Math.PI * xr / lam + psi);
+    out[(y + R) * SZ + (x + R)] = v; sum += v;
+  }
+  const mean = sum / (SZ * SZ);
+  for (let i = 0; i < out.length; i++) out[i] -= mean;
+  return out;
+}
+const K0 = THETA.map(t => gabor(t, 0));
+const K1 = THETA.map(t => gabor(t, Math.PI / 2)); // quadrature pair -> phase-invariant "complex cell" energy
+
+function hsv(h, s, v) {
+  const i = Math.floor(h * 6), f = h * 6 - i, p = v * (1 - s), q = v * (1 - f * s), t = v * (1 - (1 - f) * s);
+  let r, g, b;
+  switch (i % 6) {
+    case 0: r = v; g = t; b = p; break;
+    case 1: r = q; g = v; b = p; break;
+    case 2: r = p; g = v; b = t; break;
+    case 3: r = p; g = q; b = v; break;
+    case 4: r = t; g = p; b = v; break;
+    default: r = v; g = p; b = q;
+  }
+  return [r * 255 | 0, g * 255 | 0, b * 255 | 0];
+}
+
+const inp = $("inp"), gi = inp.getContext("2d", { willReadFrequently: true });
+const go = $("out").getContext("2d");
+let brush = 4;
+
+function doodle() {
+  gi.fillStyle = "#000"; gi.fillRect(0, 0, S, S);
+  gi.strokeStyle = "#fff"; gi.lineWidth = 4; gi.lineCap = "butt"; gi.lineJoin = "miter";
+  gi.beginPath(); gi.ellipse(60, 60, 40, 40, 0, 0, 2 * Math.PI); gi.stroke();
+  gi.strokeRect(110, 30, 65, 60);
+  gi.beginPath(); gi.moveTo(30, 175); gi.lineTo(65, 115); gi.lineTo(100, 175); gi.closePath(); gi.stroke();
+  gi.beginPath(); gi.moveTo(115, 175); gi.lineTo(175, 110); gi.stroke();
+  gi.beginPath(); gi.moveTo(125, 110); gi.lineTo(125, 170); gi.stroke();
+}
+
+function analyze() {
+  const data = gi.getImageData(0, 0, S, S).data;
+  const img = new Float32Array(S * S), nz = [];
+  for (let i = 0; i < S * S; i++) { const v = data[i * 4] / 255; img[i] = v; if (v > 0.02) nz.push(i); }
+  const E = [];
+  for (let o = 0; o < NO; o++) {
+    const o0 = new Float32Array(S * S), o1 = new Float32Array(S * S), k0 = K0[o], k1 = K1[o];
+    for (const i of nz) {
+      const y = (i / S) | 0, x = i - y * S, v = img[i];
+      for (let dy = -R; dy <= R; dy++) {
+        const ty = y + dy; if (ty < 0 || ty >= S) continue;
+        for (let dx = -R; dx <= R; dx++) {
+          const tx = x + dx; if (tx < 0 || tx >= S) continue;
+          const ki = (dy + R) * SZ + (dx + R), ti = ty * S + tx;
+          o0[ti] += v * k0[ki]; o1[ti] += v * k1[ki];
+        }
+      }
+    }
+    const e = new Float32Array(S * S);
+    for (let p = 0; p < S * S; p++) e[p] = Math.sqrt(o0[p] * o0[p] + o1[p] * o1[p]);
+    E.push(e);
+  }
+  const win = new Uint8Array(S * S), str = new Float32Array(S * S);
+  let mx = 0;
+  for (let p = 0; p < S * S; p++) {
+    let b = 0, bv = E[0][p];
+    for (let o = 1; o < NO; o++) if (E[o][p] > bv) { bv = E[o][p]; b = o; }
+    win[p] = b; str[p] = bv; if (bv > mx) mx = bv;
+  }
+  const out = go.createImageData(S, S);
+  for (let p = 0; p < S * S; p++) {
+    const s = mx > 0 ? Math.pow(str[p] / mx, 0.6) : 0;
+    // The filter axis is perpendicular to the edge it likes, so shift hue by 90 degrees.
+    const hue = ((THETA[win[p]] + Math.PI / 2) % Math.PI) / Math.PI;
+    const [r, g, b] = hsv(hue, 0.85, s);
+    out.data[p * 4] = r; out.data[p * 4 + 1] = g; out.data[p * 4 + 2] = b; out.data[p * 4 + 3] = 255;
+  }
+  go.putImageData(out, 0, 0);
+}
+
+// Drawing with mouse or finger
+let drawing = false, last = null;
+const pos = e => { const r = inp.getBoundingClientRect(); return [(e.clientX - r.left) / r.width * S, (e.clientY - r.top) / r.height * S]; };
+inp.addEventListener("pointerdown", e => {
+  drawing = true; inp.setPointerCapture(e.pointerId); last = pos(e);
+  gi.fillStyle = "#fff"; gi.beginPath(); gi.arc(last[0], last[1], brush / 2, 0, 2 * Math.PI); gi.fill();
+});
+inp.addEventListener("pointermove", e => {
+  if (!drawing) return;
+  const p = pos(e);
+  gi.strokeStyle = "#fff"; gi.lineWidth = brush; gi.lineCap = "round"; gi.lineJoin = "round";
+  gi.beginPath(); gi.moveTo(last[0], last[1]); gi.lineTo(p[0], p[1]); gi.stroke();
+  last = p;
+});
+const end = () => { if (drawing) { drawing = false; analyze(); } };
+inp.addEventListener("pointerup", end);
+inp.addEventListener("pointercancel", end);
+
+$("clear").onclick = () => { gi.fillStyle = "#000"; gi.fillRect(0, 0, S, S); analyze(); };
+$("reset").onclick = () => { doodle(); analyze(); };
+$("brush").oninput = e => { brush = +e.target.value; $("brushOut").textContent = e.target.value; };
+
+// Filter bank thumbnails (purple-orange colour map)
+function puor(x) {
+  const lo = [127, 59, 8], mid = [247, 247, 247], hi = [45, 0, 75];
+  const a = x < 0.5 ? lo : mid, b = x < 0.5 ? mid : hi, u = x < 0.5 ? x / 0.5 : (x - 0.5) / 0.5;
+  return a.map((c, i) => Math.round(c + (b[i] - c) * u));
+}
+THETA.forEach((th, o) => {
+  const wrap = document.createElement("div");
+  const cv = document.createElement("canvas"); cv.width = cv.height = SZ;
+  const g = cv.getContext("2d"), im = g.createImageData(SZ, SZ), k = K0[o];
+  let m = 0; for (let i = 0; i < k.length; i++) m = Math.max(m, Math.abs(k[i]));
+  for (let i = 0; i < k.length; i++) {
+    const [r, gg, b] = puor(0.5 + 0.5 * k[i] / m);
+    im.data[i * 4] = r; im.data[i * 4 + 1] = gg; im.data[i * 4 + 2] = b; im.data[i * 4 + 3] = 255;
+  }
+  g.putImageData(im, 0, 0);
+  const lab = document.createElement("div"); lab.textContent = Math.floor(th * 180 / Math.PI) + "°";
+  wrap.append(cv, lab); $("bank").append(wrap);
+});
+
+// Hue legend
+{
+  const lg = $("legend").getContext("2d"), im = lg.createImageData(256, 14);
+  for (let x = 0; x < 256; x++) for (let y = 0; y < 14; y++) {
+    const [r, g, b] = hsv(x / 256, 1, 1), i = (y * 256 + x) * 4;
+    im.data[i] = r; im.data[i + 1] = g; im.data[i + 2] = b; im.data[i + 3] = 255;
+  }
+  lg.putImageData(im, 0, 0);
+}
+
+doodle();
+analyze();
+</script>
+
+</main>
+</body>
+</html>
